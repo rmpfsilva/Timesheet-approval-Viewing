@@ -1,0 +1,777 @@
+
+
+import React, { useState, useMemo } from 'react';
+import { Download, CheckCircle, Clock, AlertCircle, Calendar, Users, Plus, Trash2, UserPlus, Building, X, Archive, FileText, Edit } from 'lucide-react';
+
+const initialEmployees = [
+  { id: '932', fullName: 'Aamina', siaNumber: '1013040003994148', expiryDate: '2027-04-01', type: 'SIA' },
+  { id: '958', fullName: 'Abdul Adeniyi', siaNumber: '1019114708995783', expiryDate: '2028-04-28', type: 'SIA' },
+  { id: '843', fullName: 'Abdul Khan', siaNumber: '1011148463957593', expiryDate: '2027-02-22', type: 'SIA' },
+  { id: '907', fullName: 'Alexandra Iduh', siaNumber: '', expiryDate: '', type: 'Steward' },
+  { id: '823', fullName: 'Alfred Graham', siaNumber: '1013553465089244', expiryDate: '2027-01-14', type: 'SIA' },
+  { id: '866', fullName: 'Ali Hassan', siaNumber: '1014627921265926', expiryDate: '2027-05-27', type: 'SIA' },
+  { id: '893', fullName: 'Ali Mirza', siaNumber: '', expiryDate: '', type: 'Steward' },
+  { id: '566', fullName: 'Amro Bayoumi', siaNumber: '1011886998262837', expiryDate: '2028-09-16', type: 'SIA' },
+  { id: '901', fullName: 'Andrew Smith', siaNumber: '1012345678901234', expiryDate: '2026-12-15', type: 'SIA' },
+  { id: '902', fullName: 'Anna Williams', siaNumber: '', expiryDate: '', type: 'Subcontractor' }
+];
+
+const initialClients = [
+  { id: 1, clientName: 'NHS', siteName: 'NCH', type: 'guard', contact: 'Mandy Cuckow', mobile: '07432 092018', email: 'mandy@nhs.uk', address: 'North Cambs Hospital, Churchill Road, Wisbech, PE13 3AB', rates: { supervisor: 21.97, response: 21.97, sia: 21.97, steward: 21.97 }, uniform: 'Black trousers, black shoes/boots, white shirt, company tie, jacket/high viz provided', other: '', active: true, shifts: [], poNumber: '', invoiceNumber: '', step1Complete: false, step2Complete: false },
+  { id: 2, clientName: 'NHS', siteName: 'POW', type: 'guard', contact: 'Jo Oakley', mobile: '07767 306400', email: 'jo@nhs.uk', address: 'Princess of Wales Hospital, Lynn Road, Ely, CB6 1DN', rates: { supervisor: 21.97, response: 21.97, sia: 21.97, steward: 21.97 }, uniform: 'Black trousers, black shoes/boots, white shirt, company tie, jacket/high viz provided', other: '', active: true, shifts: [], poNumber: '', invoiceNumber: '', step1Complete: false, step2Complete: false },
+  { id: 3, clientName: 'Peterborough United FC', siteName: 'Peterborough Utd', type: 'event', contact: 'Crowdsafe', mobile: '', email: '', address: 'London Road Stadium, Peterborough', rates: { supervisor: 18.50, response: 17.25, sia: 17.25, steward: 15.88 }, uniform: 'Black trousers, black shoes/boots, white shirt, black tie', other: '', active: true, shifts: [], poNumber: '', invoiceNumber: '', step1Complete: false, step2Complete: false }
+];
+
+export default function SecuritySchedulerApp() {
+  const [activeTab, setActiveTab] = useState('dashboard');
+  const [selectedClientId, setSelectedClientId] = useState('');
+  const [clients, setClients] = useState(initialClients);
+  const [employees, setEmployees] = useState(initialEmployees);
+  const [archivedWeeks, setArchivedWeeks] = useState([]);
+  const [weekInfo] = useState({ weekNumber: 4, startDate: '2025-10-20', endDate: '2025-10-26' });
+  const [showAddEmployee, setShowAddEmployee] = useState(false);
+  const [showAddClient, setShowAddClient] = useState(false);
+  const [showEditClient, setShowEditClient] = useState(false);
+  const [editingClient, setEditingClient] = useState(null);
+  const [newEmployee, setNewEmployee] = useState({ id: '', fullName: '', siaNumber: '', expiryDate: '', type: 'SIA' });
+  const [newClient, setNewClient] = useState({ clientName: '', siteName: '', type: 'guard', contact: '', mobile: '', email: '', address: '', rates: { supervisor: 0, response: 0, sia: 0, steward: 0 }, uniform: '', other: '' });
+
+  const selectedClient = clients.find(c => c.id === parseInt(selectedClientId));
+  const weekDays = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+
+  const getExpiryStatus = (expiryDate, employeeType) => {
+    if (employeeType === 'Steward' || employeeType === 'Subcontractor') return 'noSIArequired';
+    if (!expiryDate) return 'missing';
+    const today = new Date();
+    const expiry = new Date(expiryDate);
+    const daysUntilExpiry = Math.floor((expiry - today) / (1000 * 60 * 60 * 24));
+    if (daysUntilExpiry < 0) return 'expired';
+    if (daysUntilExpiry <= 30) return 'critical';
+    if (daysUntilExpiry <= 90) return 'warning';
+    return 'valid';
+  };
+
+  const getStatusColor = (status) => {
+    const colors = {
+      expired: 'bg-red-100 text-red-800',
+      critical: 'bg-orange-100 text-orange-800',
+      warning: 'bg-yellow-100 text-yellow-800',
+      valid: 'bg-green-100 text-green-800',
+      missing: 'bg-gray-100 text-gray-800',
+      noSIArequired: 'bg-blue-100 text-blue-800'
+    };
+    return colors[status] || colors.missing;
+  };
+
+  const stats = useMemo(() => {
+    const pending = clients.filter(c => !c.step1Complete).length;
+    const awaitingStep2 = clients.filter(c => c.step1Complete && !c.step2Complete).length;
+    const fullyComplete = clients.filter(c => c.step2Complete).length;
+    const previousWeekCompleted = archivedWeeks.length > 0 ? archivedWeeks[archivedWeeks.length - 1]?.clients.filter(c => c.step2Complete).length || 0 : 0;
+    const criticalSIA = employees.filter(e => {
+      const status = getExpiryStatus(e.expiryDate, e.type);
+      return status === 'expired' || status === 'critical';
+    }).length;
+    return { pending, awaitingStep2, fullyComplete, previousWeekCompleted, criticalSIA };
+  }, [clients, archivedWeeks, employees]);
+
+  const archiveCurrentWeek = () => {
+    const archive = {
+      weekNumber: weekInfo.weekNumber,
+      startDate: weekInfo.startDate,
+      endDate: weekInfo.endDate,
+      clients: JSON.parse(JSON.stringify(clients)),
+      archivedDate: new Date().toISOString()
+    };
+    setArchivedWeeks([...archivedWeeks, archive]);
+    const resetClients = clients.map(c => ({ ...c, shifts: [], step1Complete: false, step2Complete: false }));
+    setClients(resetClients);
+    alert('Week archived successfully!');
+  };
+
+  const downloadSiteData = (client) => {
+    const totals = calculateTotalsForClient(client);
+    let csv = `Site: ${client.siteName}\nClient: ${client.clientName}\nWeek: ${weekInfo.weekNumber}\n`;
+    csv += `Address: ${client.address}\nContact: ${client.contact}\nMobile: ${client.mobile}\n\n`;
+    csv += `ID,Name,SIA,Expiry,Day,Date,Start,Finish,Actual Start,Actual Finish,Job,Meal,Fuel\n`;
+    client.shifts.forEach(shift => {
+      const emp = employees.find(e => e.id === shift.employeeId);
+      if (emp) {
+        csv += `${emp.id},${emp.fullName},${emp.siaNumber},${emp.expiryDate},${shift.day},${shift.date},${shift.start},${shift.finish},${shift.actualStart},${shift.actualFinish},${shift.job},${shift.mealAmount},${shift.fuelAmount}\n`;
+      }
+    });
+    csv += `\nInvoice Total: £${totals.invoice.toFixed(2)}\n`;
+    const blob = new Blob([csv], { type: 'text/csv' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${client.siteName}_WK${weekInfo.weekNumber}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const addEmployee = () => {
+    if (!newEmployee.id || !newEmployee.fullName) {
+      alert('Please fill in Employee ID and Full Name');
+      return;
+    }
+    setEmployees([...employees, newEmployee]);
+    setNewEmployee({ id: '', fullName: '', siaNumber: '', expiryDate: '', type: 'SIA' });
+    setShowAddEmployee(false);
+  };
+
+  const addClient = () => {
+    if (!newClient.clientName || !newClient.siteName) {
+      alert('Please fill in Client Name and Site Name');
+      return;
+    }
+    const client = {
+      id: Math.max(...clients.map(c => c.id)) + 1,
+      ...newClient,
+      active: true,
+      shifts: [],
+      poNumber: '',
+      invoiceNumber: '',
+      step1Complete: false,
+      step2Complete: false
+    };
+    setClients([...clients, client]);
+    setNewClient({ clientName: '', siteName: '', type: 'guard', contact: '', mobile: '', email: '', address: '', rates: { supervisor: 0, response: 0, sia: 0, steward: 0 }, uniform: '', other: '' });
+    setShowAddClient(false);
+  };
+
+  const updateClientInfo = () => {
+    if (!editingClient) return;
+    setClients(clients.map(c => c.id === editingClient.id ? editingClient : c));
+    setShowEditClient(false);
+    setEditingClient(null);
+    alert('Site information updated!');
+  };
+
+  const markStep1Complete = (clientId) => {
+    setClients(clients.map(c => c.id === clientId ? { ...c, step1Complete: true } : c));
+  };
+
+  const markStep2Complete = (clientId) => {
+    setClients(clients.map(c => c.id === clientId ? { ...c, step2Complete: true } : c));
+  };
+
+  const addShift = () => {
+    if (!selectedClient) return;
+    const newShift = {
+      id: Date.now(),
+      employeeId: '',
+      day: 'Monday',
+      date: '',
+      start: '',
+      finish: '',
+      actualStart: '',
+      actualFinish: '',
+      job: 'SIA',
+      mealAmount: 0,
+      fuelAmount: 0
+    };
+    setClients(clients.map(c => c.id === selectedClient.id ? { ...c, shifts: [...c.shifts, newShift] } : c));
+  };
+
+  const updateShift = (shiftId, field, value) => {
+    if (!selectedClient) return;
+    setClients(clients.map(c => {
+      if (c.id === selectedClient.id) {
+        return { ...c, shifts: c.shifts.map(s => s.id === shiftId ? { ...s, [field]: value } : s) };
+      }
+      return c;
+    }));
+  };
+
+  const deleteShift = (shiftId) => {
+    if (!selectedClient) return;
+    setClients(clients.map(c => c.id === selectedClient.id ? { ...c, shifts: c.shifts.filter(s => s.id !== shiftId) } : c));
+  };
+
+  const calculateHours = (start, finish) => {
+    if (!start || !finish) return 0;
+    const [startH, startM] = start.split(':').map(Number);
+    const [endH, endM] = finish.split(':').map(Number);
+    const startMinutes = startH * 60 + startM;
+    const endMinutes = endH * 60 + endM;
+    let totalMinutes = endMinutes - startMinutes;
+    if (totalMinutes < 0) totalMinutes += 24 * 60;
+    return parseFloat((totalMinutes / 60).toFixed(2));
+  };
+
+  const calculateTotalsForClient = (client) => {
+    if (!client) return { supervisor: 0, response: 0, sia: 0, steward: 0, fuel: 0, meal: 0, invoice: 0 };
+    let supervisor = 0, response = 0, sia = 0, steward = 0, fuel = 0, meal = 0;
+    client.shifts.forEach(shift => {
+      const hours = calculateHours(shift.actualStart || shift.start, shift.actualFinish || shift.finish);
+      const cost = hours * (client.rates[shift.job.toLowerCase()] || 0);
+      if (shift.job === 'SUPERVISOR') supervisor += cost;
+      else if (shift.job === 'RESPONSE') response += cost;
+      else if (shift.job === 'SIA') sia += cost;
+      else if (shift.job === 'STEWARD') steward += cost;
+      fuel += shift.fuelAmount || 0;
+      meal += shift.mealAmount || 0;
+    });
+    const invoice = supervisor + response + sia + steward + fuel + meal;
+    return { supervisor, response, sia, steward, fuel, meal, invoice };
+  };
+
+  const totals = calculateTotalsForClient(selectedClient);
+
+  return (
+    <div className="min-h-screen bg-gray-100">
+      <div className="bg-white shadow">
+        <div className="max-w-7xl mx-auto px-4 py-4">
+          <div className="flex justify-between items-center">
+            <div>
+              <h1 className="text-2xl font-bold">Security Staff Scheduler</h1>
+              <p className="text-sm text-gray-600">Week {weekInfo.weekNumber}: {weekInfo.startDate} - {weekInfo.endDate}</p>
+            </div>
+            <div className="text-sm">
+              {clients.length} Sites | {employees.length} Staff
+            </div>
+          </div>
+          <div className="flex space-x-8 border-t border-gray-200 mt-4">
+            <button onClick={() => setActiveTab('dashboard')} className={`py-4 px-1 border-b-2 font-medium text-sm ${activeTab === 'dashboard' ? 'border-blue-500 text-blue-600' : 'border-transparent text-gray-500'}`}>Dashboard</button>
+            <button onClick={() => setActiveTab('schedule')} className={`py-4 px-1 border-b-2 font-medium text-sm ${activeTab === 'schedule' ? 'border-blue-500 text-blue-600' : 'border-transparent text-gray-500'}`}>Schedule Entry</button>
+            <button onClick={() => setActiveTab('employees')} className={`py-4 px-1 border-b-2 font-medium text-sm ${activeTab === 'employees' ? 'border-blue-500 text-blue-600' : 'border-transparent text-gray-500'}`}>Employees</button>
+            <button onClick={() => setActiveTab('archive')} className={`py-4 px-1 border-b-2 font-medium text-sm ${activeTab === 'archive' ? 'border-blue-500 text-blue-600' : 'border-transparent text-gray-500'}`}>Archive</button>
+          </div>
+        </div>
+      </div>
+
+      <div className="max-w-full mx-auto px-4 py-8">
+        {activeTab === 'dashboard' && (
+          <div className="space-y-6">
+            <div className="bg-gradient-to-r from-blue-600 to-blue-700 text-white p-6 rounded-lg shadow-lg">
+              <div className="flex justify-between items-center">
+                <div>
+                  <h2 className="text-2xl font-bold mb-2">Week {weekInfo.weekNumber} Overview</h2>
+                  <p className="text-blue-100">{weekInfo.startDate} to {weekInfo.endDate}</p>
+                </div>
+                <button onClick={archiveCurrentWeek} className="flex items-center gap-2 bg-white text-blue-600 px-6 py-3 rounded-lg hover:bg-blue-50 font-semibold">
+                  <Archive size={20} />
+                  Archive This Week
+                </button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-5 gap-4">
+              <div className="bg-white p-6 rounded-lg shadow border-l-4 border-gray-500">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <p className="text-gray-500 text-sm">Pending</p>
+                    <p className="text-3xl font-bold text-gray-800">{stats.pending}</p>
+                  </div>
+                  <Clock className="text-gray-500" size={32} />
+                </div>
+              </div>
+
+              <div className="bg-white p-6 rounded-lg shadow border-l-4 border-yellow-500">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <p className="text-gray-500 text-sm">Awaiting Step 2</p>
+                    <p className="text-3xl font-bold text-yellow-600">{stats.awaitingStep2}</p>
+                  </div>
+                  <AlertCircle className="text-yellow-500" size={32} />
+                </div>
+              </div>
+
+              <div className="bg-white p-6 rounded-lg shadow border-l-4 border-green-500">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <p className="text-gray-500 text-sm">Complete</p>
+                    <p className="text-3xl font-bold text-green-600">{stats.fullyComplete}</p>
+                  </div>
+                  <CheckCircle className="text-green-500" size={32} />
+                </div>
+              </div>
+
+              <div className="bg-white p-6 rounded-lg shadow border-l-4 border-purple-500">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <p className="text-gray-500 text-sm">Previous Week</p>
+                    <p className="text-3xl font-bold text-purple-600">{stats.previousWeekCompleted}</p>
+                  </div>
+                  <Archive className="text-purple-500" size={32} />
+                </div>
+              </div>
+
+              <div className="bg-white p-6 rounded-lg shadow border-l-4 border-red-500">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <p className="text-gray-500 text-sm">SIA Alerts</p>
+                    <p className="text-3xl font-bold text-red-600">{stats.criticalSIA}</p>
+                  </div>
+                  <AlertCircle className="text-red-500" size={32} />
+                </div>
+              </div>
+            </div>
+
+            {stats.awaitingStep2 > 0 && (
+              <div className="bg-yellow-50 border-l-4 border-yellow-500 p-6 rounded-lg shadow">
+                <div className="flex items-start">
+                  <AlertCircle className="text-yellow-600 mr-3 mt-1" size={24} />
+                  <div className="flex-1">
+                    <h3 className="text-lg font-bold text-yellow-800 mb-2">Sites Awaiting Step 2 Verification</h3>
+                    <p className="text-yellow-700 mb-3">The following sites need QA verification:</p>
+                    <div className="space-y-2">
+                      {clients.filter(c => c.step1Complete && !c.step2Complete).map(client => (
+                        <div key={client.id} className="flex justify-between items-center bg-white p-3 rounded">
+                          <span className="font-semibold">{client.siteName} ({client.clientName})</span>
+                          <button onClick={() => { setSelectedClientId(client.id.toString()); setActiveTab('schedule'); }} className="text-blue-600 hover:text-blue-800 font-medium">Review →</button>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            <div className="bg-white rounded-lg shadow">
+              <div className="px-6 py-4 bg-gray-50 border-b flex justify-between items-center">
+                <h3 className="text-lg font-semibold text-gray-800">All Sites</h3>
+                <button onClick={() => setShowAddClient(true)} className="flex items-center gap-2 bg-blue-600 text-white px-4 py-2 rounded hover:bg-blue-700">
+                  <Building size={16} />
+                  Add Site
+                </button>
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full">
+                  <thead className="bg-gray-100">
+                    <tr>
+                      <th className="px-6 py-3 text-left text-xs font-medium text-gray-700">Status</th>
+                      <th className="px-6 py-3 text-left text-xs font-medium text-gray-700">Site</th>
+                      <th className="px-6 py-3 text-left text-xs font-medium text-gray-700">Client</th>
+                      <th className="px-6 py-3 text-left text-xs font-medium text-gray-700">Type</th>
+                      <th className="px-6 py-3 text-left text-xs font-medium text-gray-700">Contact</th>
+                      <th className="px-6 py-3 text-left text-xs font-medium text-gray-700">Shifts</th>
+                      <th className="px-6 py-3 text-left text-xs font-medium text-gray-700">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-gray-200">
+                    {clients.map(client => {
+                      let statusIcon = '⚪';
+                      let statusColor = 'bg-gray-100 text-gray-700';
+                      let statusText = 'Pending';
+                      if (client.step2Complete) {
+                        statusIcon = '🟢';
+                        statusColor = 'bg-green-100 text-green-800';
+                        statusText = 'Complete';
+                      } else if (client.step1Complete) {
+                        statusIcon = '🟡';
+                        statusColor = 'bg-yellow-100 text-yellow-800';
+                        statusText = 'Awaiting QA';
+                      }
+                      return (
+                        <tr key={client.id} className="hover:bg-gray-50">
+                          <td className="px-6 py-4">
+                            <span className={`px-3 py-1 text-xs font-semibold rounded-full ${statusColor}`}>
+                              {statusIcon} {statusText}
+                            </span>
+                          </td>
+                          <td className="px-6 py-4">
+                            <div className="font-medium text-gray-900">{client.siteName}</div>
+                            <div className="text-sm text-gray-500">{client.address}</div>
+                          </td>
+                          <td className="px-6 py-4 text-sm">{client.clientName}</td>
+                          <td className="px-6 py-4">
+                            <span className={`px-2 py-1 text-xs font-semibold rounded ${client.type === 'guard' ? 'bg-blue-100 text-blue-800' : 'bg-purple-100 text-purple-800'}`}>
+                              {client.type === 'guard' ? 'Guard' : 'Event'}
+                            </span>
+                          </td>
+                          <td className="px-6 py-4 text-sm">{client.contact || 'N/A'}</td>
+                          <td className="px-6 py-4 text-sm">{client.shifts.length}</td>
+                          <td className="px-6 py-4">
+                            <div className="flex gap-2">
+                              <button onClick={() => { setSelectedClientId(client.id.toString()); setActiveTab('schedule'); }} className="text-blue-600 hover:text-blue-800 font-medium text-sm">Manage</button>
+                              <button onClick={() => { setEditingClient(JSON.parse(JSON.stringify(client))); setShowEditClient(true); }} className="text-gray-600 hover:text-gray-800">
+                                <Edit size={16} />
+                              </button>
+                              {client.step2Complete && (
+                                <button onClick={() => downloadSiteData(client)} className="text-green-600 hover:text-green-800">
+                                  <Download size={16} />
+                                </button>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {activeTab === 'schedule' && (
+          <div className="space-y-6">
+            <div className="bg-white p-6 rounded-lg shadow">
+              <h3 className="text-xl font-bold mb-4">Select Site</h3>
+              <select value={selectedClientId} onChange={(e) => setSelectedClientId(e.target.value)} className="w-full max-w-md border border-gray-300 rounded px-4 py-3 text-lg">
+                <option value="">-- Select Site --</option>
+                {clients.map(c => (
+                  <option key={c.id} value={c.id}>{c.siteName} ({c.clientName})</option>
+                ))}
+              </select>
+            </div>
+
+            {selectedClient && (
+              <>
+                <div className="bg-white p-6 rounded-lg shadow">
+                  <div className="flex justify-between items-start mb-6">
+                    <div>
+                      <div className="flex items-center gap-3 mb-2">
+                        <h3 className="text-2xl font-bold">{selectedClient.siteName}</h3>
+                        <button onClick={() => { setEditingClient(JSON.parse(JSON.stringify(selectedClient))); setShowEditClient(true); }} className="text-gray-500 hover:text-gray-700">
+                          <Edit size={20} />
+                        </button>
+                      </div>
+                      <p className="text-lg text-gray-700">{selectedClient.clientName}</p>
+                      <p className="text-gray-600">{selectedClient.address}</p>
+                      <div className="mt-3 grid grid-cols-2 gap-2 text-sm">
+                        <p><strong>Contact:</strong> {selectedClient.contact || 'N/A'}</p>
+                        <p><strong>Mobile:</strong> {selectedClient.mobile || 'N/A'}</p>
+                        <p><strong>Email:</strong> {selectedClient.email || 'N/A'}</p>
+                      </div>
+                    </div>
+                    <button onClick={() => downloadSiteData(selectedClient)} className="flex items-center gap-2 bg-green-600 text-white px-4 py-2 rounded hover:bg-green-700">
+                      <Download size={16} />
+                      Export
+                    </button>
+                  </div>
+
+                  <div className="bg-gray-50 p-4 rounded-lg mb-6">
+                    <h4 className="font-semibold mb-3">Workflow Status</h4>
+                    <div className="flex gap-3">
+                      <button onClick={() => markStep1Complete(selectedClient.id)} disabled={selectedClient.step1Complete} className={`flex items-center gap-2 px-4 py-2 rounded font-medium ${selectedClient.step1Complete ? 'bg-yellow-100 text-yellow-800 cursor-not-allowed' : 'bg-yellow-500 text-white hover:bg-yellow-600'}`}>
+                        {selectedClient.step1Complete ? <CheckCircle size={16} /> : <Clock size={16} />}
+                        Step 1 Complete
+                      </button>
+                      <button onClick={() => markStep2Complete(selectedClient.id)} disabled={!selectedClient.step1Complete || selectedClient.step2Complete} className={`flex items-center gap-2 px-4 py-2 rounded font-medium ${selectedClient.step2Complete ? 'bg-green-100 text-green-800 cursor-not-allowed' : selectedClient.step1Complete ? 'bg-green-500 text-white hover:bg-green-600' : 'bg-gray-300 text-gray-500 cursor-not-allowed'}`}>
+                        {selectedClient.step2Complete ? <CheckCircle size={16} /> : <Clock size={16} />}
+                        Step 2 Complete
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-4 mb-6">
+                    <div>
+                      <label className="block text-sm font-medium mb-1">PO Number</label>
+                      <input type="text" value={selectedClient.poNumber} onChange={(e) => setClients(clients.map(c => c.id === selectedClient.id ? {...c, poNumber: e.target.value} : c))} className="w-full border border-gray-300 rounded px-3 py-2" />
+                    </div>
+                    <div>
+                      <label className="block text-sm font-medium mb-1">Invoice Number</label>
+                      <input type="text" value={selectedClient.invoiceNumber} onChange={(e) => setClients(clients.map(c => c.id === selectedClient.id ? {...c, invoiceNumber: e.target.value} : c))} className="w-full border border-gray-300 rounded px-3 py-2" />
+                    </div>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 lg:grid-cols-4 gap-6">
+                  <div className="lg:col-span-3">
+                    <div className="bg-white p-6 rounded-lg shadow">
+                      <div className="flex justify-between items-center mb-4">
+                        <h4 className="font-semibold">Staff Schedule</h4>
+                        <button onClick={addShift} className="flex items-center gap-2 bg-blue-600 text-white px-4 py-2 rounded hover:bg-blue-700">
+                          <Plus size={16} />
+                          Add Shift
+                        </button>
+                      </div>
+
+                      {selectedClient.shifts.length === 0 ? (
+                        <div className="text-center py-12 bg-gray-50 rounded-lg">
+                          <Calendar size={48} className="mx-auto mb-3 text-gray-400" />
+                          <p className="text-gray-500">No shifts scheduled</p>
+                        </div>
+                      ) : (
+                        <div className="overflow-x-auto">
+                          <table className="w-full border-collapse text-sm">
+                            <thead>
+                              <tr className="bg-gray-100">
+                                <th className="border px-2 py-2 text-left text-xs">ID</th>
+                                <th className="border px-2 py-2 text-left text-xs">Name</th>
+                                <th className="border px-2 py-2 text-left text-xs">SIA</th>
+                                <th className="border px-2 py-2 text-left text-xs">Expiry</th>
+                                <th className="border px-2 py-2 text-left text-xs">Day</th>
+                                <th className="border px-2 py-2 text-left text-xs">Date</th>
+                                <th className="border px-2 py-2 text-left text-xs">Start</th>
+                                <th className="border px-2 py-2 text-left text-xs">Finish</th>
+                                <th className="border px-2 py-2 text-left text-xs">Act Start</th>
+                                <th className="border px-2 py-2 text-left text-xs">Act Finish</th>
+                                <th className="border px-2 py-2 text-left text-xs">Job</th>
+                                <th className="border px-2 py-2 text-left text-xs">Meal</th>
+                                <th className="border px-2 py-2 text-left text-xs">Fuel</th>
+                                <th className="border px-2 py-2 text-center text-xs">Del</th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {selectedClient.shifts.map(shift => {
+                                const emp = employees.find(e => e.id === shift.employeeId);
+                                const status = emp ? getExpiryStatus(emp.expiryDate, emp.type) : 'missing';
+                                return (
+                                  <tr key={shift.id} className="hover:bg-gray-50">
+                                    <td className="border px-2 py-2">
+                                      <select value={shift.employeeId} onChange={(e) => updateShift(shift.id, 'employeeId', e.target.value)} className="w-full border rounded px-1 py-1 text-xs">
+                                        <option value="">Select...</option>
+                                        {employees.map(e => (
+                                          <option key={e.id} value={e.id}>{e.id}</option>
+                                        ))}
+                                      </select>
+                                    </td>
+                                    <td className="border px-2 py-2 text-xs">{emp?.fullName || '-'}</td>
+                                    <td className="border px-2 py-2 text-xs">{emp?.siaNumber || '-'}</td>
+                                    <td className="border px-2 py-2">
+                                      {emp && <span className={`px-1 py-0.5 text-xs rounded ${getStatusColor(status)}`}>{emp.expiryDate || 'N/A'}</span>}
+                                    </td>
+                                    <td className="border px-2 py-2">
+                                      <select value={shift.day} onChange={(e) => updateShift(shift.id, 'day', e.target.value)} className="w-full border rounded px-1 py-1 text-xs">
+                                        {weekDays.map(day => <option key={day}>{day}</option>)}
+                                      </select>
+                                    </td>
+                                    <td className="border px-2 py-2">
+                                      <input type="date" value={shift.date} onChange={(e) => updateShift(shift.id, 'date', e.target.value)} className="w-full border rounded px-1 py-1 text-xs" />
+                                    </td>
+                                    <td className="border px-2 py-2">
+                                      <input type="time" value={shift.start} onChange={(e) => updateShift(shift.id, 'start', e.target.value)} className="w-full border rounded px-1 py-1 text-xs" />
+                                    </td>
+                                    <td className="border px-2 py-2">
+                                      <input type="time" value={shift.finish} onChange={(e) => updateShift(shift.id, 'finish', e.target.value)} className="w-full border rounded px-1 py-1 text-xs" />
+                                    </td>
+                                    <td className="border px-2 py-2">
+                                      <input type="time" value={shift.actualStart} onChange={(e) => updateShift(shift.id, 'actualStart', e.target.value)} className="w-full border rounded px-1 py-1 text-xs" />
+                                    </td>
+                                    <td className="border px-2 py-2">
+                                      <input type="time" value={shift.actualFinish} onChange={(e) => updateShift(shift.id, 'actualFinish', e.target.value)} className="w-full border rounded px-1 py-1 text-xs" />
+                                    </td>
+                                    <td className="border px-2 py-2">
+                                      <select value={shift.job} onChange={(e) => updateShift(shift.id, 'job', e.target.value)} className="w-full border rounded px-1 py-1 text-xs">
+                                        <option>SUPERVISOR</option>
+                                        <option>RESPONSE</option>
+                                        <option>SIA</option>
+                                        <option>STEWARD</option>
+                                      </select>
+                                    </td>
+                                    <td className="border px-2 py-2">
+                                      <input type="number" step="0.01" value={shift.mealAmount} onChange={(e) => updateShift(shift.id, 'mealAmount', parseFloat(e.target.value) || 0)} className="w-16 border rounded px-1 py-1 text-xs" />
+                                    </td>
+                                    <td className="border px-2 py-2">
+                                      <input type="number" step="0.01" value={shift.fuelAmount} onChange={(e) => updateShift(shift.id, 'fuelAmount', parseFloat(e.target.value) || 0)} className="w-16 border rounded px-1 py-1 text-xs" />
+                                    </td>
+                                    <td className="border px-2 py-2 text-center">
+                                      <button onClick={() => deleteShift(shift.id)} className="text-red-600 hover:text-red-800">
+                                        <Trash2 size={14} />
+                                      </button>
+                                    </td>
+                                  </tr>
+                                );
+                              })}
+                            </tbody>
+                          </table>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="lg:col-span-1">
+                    <div className="bg-white p-6 rounded-lg shadow sticky top-4">
+                      <h4 className="font-bold mb-4">RATES & TOTALS</h4>
+                      <div className="space-y-3 mb-6">
+                        <div className="flex justify-between items-center">
+                          <span className="text-sm font-medium">SUPERVISOR</span>
+                          <input type="number" step="0.01" value={selectedClient.rates.supervisor} onChange={(e) => setClients(clients.map(c => c.id === selectedClient.id ? {...c, rates: {...c.rates, supervisor: parseFloat(e.target.value) || 0}} : c))} className="w-20 border rounded px-2 py-1 text-sm" />
+                        </div>
+                        <div className="flex justify-between items-center">
+                          <span className="text-sm font-medium">RESPONSE</span>
+                          <input type="number" step="0.01" value={selectedClient.rates.response} onChange={(e) => setClients(clients.map(c => c.id === selectedClient.id ? {...c, rates: {...c.rates, response: parseFloat(e.target.value) || 0}} : c))} className="w-20 border rounded px-2 py-1 text-sm" />
+                        </div>
+                        <div className="flex justify-between items-center">
+                          <span className="text-sm font-medium">SIA</span>
+                          <input type="number" step="0.01" value={selectedClient.rates.sia} onChange={(e) => setClients(clients.map(c => c.id === selectedClient.id ? {...c, rates: {...c.rates, sia: parseFloat(e.target.value) || 0}} : c))} className="w-20 border rounded px-2 py-1 text-sm" />
+                        </div>
+                        <div className="flex justify-between items-center">
+                          <span className="text-sm font-medium">STEWARD</span>
+                          <input type="number" step="0.01" value={selectedClient.rates.steward} onChange={(e) => setClients(clients.map(c => c.id === selectedClient.id ? {...c, rates: {...c.rates, steward: parseFloat(e.target.value) || 0}} : c))} className="w-20 border rounded px-2 py-1 text-sm" />
+                        </div>
+                      </div>
+
+                      <div className="border-t pt-4 space-y-2">
+                        <div className="flex justify-between">
+                          <span className="text-sm font-semibold">SUPERVISOR</span>
+                          <span className="text-sm font-bold">£{totals.supervisor.toFixed(2)}</span>
+                        </div>
+                        <div className="flex justify-between">
+                          <span className="text-sm font-semibold">RESPONSE</span>
+                          <span className="text-sm font-bold">£{totals.response.toFixed(2)}</span>
+                        </div>
+                        <div className="flex justify-between">
+                          <span className="text-sm font-semibold">SIA</span>
+                          <span className="text-sm font-bold">£{totals.sia.toFixed(2)}</span>
+                        </div>
+                        <div className="flex justify-between">
+                          <span className="text-sm font-semibold">STEWARD</span>
+                          <span className="text-sm font-bold">£{totals.steward.toFixed(2)}</span>
+                        </div>
+                        <div className="flex justify-between">
+                          <span className="text-sm font-semibold">FUEL</span>
+                          <span className="text-sm font-bold">£{totals.fuel.toFixed(2)}</span>
+                        </div>
+                        <div className="flex justify-between">
+                          <span className="text-sm font-semibold">MEAL</span>
+                          <span className="text-sm font-bold">£{totals.meal.toFixed(2)}</span>
+                        </div>
+                        <div className="flex justify-between pt-3 border-t-2">
+                          <span className="text-lg font-bold text-blue-600">INVOICE</span>
+                          <span className="text-lg font-bold text-blue-600">£{totals.invoice.toFixed(2)}</span>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </>
+            )}
+          </div>
+        )}
+
+        {activeTab === 'employees' && (
+          <div className="bg-white p-6 rounded-lg shadow">
+            <div className="flex justify-between items-center mb-4">
+              <h3 className="text-xl font-bold">Employees ({employees.length})</h3>
+              <button onClick={() => setShowAddEmployee(true)} className="flex items-center gap-2 bg-blue-600 text-white px-4 py-2 rounded hover:bg-blue-700">
+                <UserPlus size={16} />
+                Add Employee
+              </button>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full">
+                <thead className="bg-gray-100">
+                  <tr>
+                    <th className="px-4 py-3 text-left text-xs font-medium">ID</th>
+                    <th className="px-4 py-3 text-left text-xs font-medium">Name</th>
+                    <th className="px-4 py-3 text-left text-xs font-medium">Type</th>
+                    <th className="px-4 py-3 text-left text-xs font-medium">SIA Number</th>
+                    <th className="px-4 py-3 text-left text-xs font-medium">Expiry</th>
+                    <th className="px-4 py-3 text-left text-xs font-medium">Status</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y">
+                  {employees.map(emp => {
+                    const status = getExpiryStatus(emp.expiryDate, emp.type);
+                    const labels = { expired: 'EXPIRED', critical: 'Under 30 days', warning: 'Under 90 days', valid: 'Valid', missing: 'No SIA', noSIArequired: 'N/A' };
+                    return (
+                      <tr key={emp.id} className="hover:bg-gray-50">
+                        <td className="px-4 py-3 text-sm font-medium">{emp.id}</td>
+                        <td className="px-4 py-3 text-sm">{emp.fullName}</td>
+                        <td className="px-4 py-3">
+                          <span className={`px-2 py-1 text-xs font-semibold rounded ${emp.type === 'SIA' ? 'bg-green-100 text-green-800' : emp.type === 'Steward' ? 'bg-blue-100 text-blue-800' : 'bg-purple-100 text-purple-800'}`}>{emp.type}</span>
+                        </td>
+                        <td className="px-4 py-3 text-sm font-mono">{emp.siaNumber || '-'}</td>
+                        <td className="px-4 py-3 text-sm">{emp.expiryDate || '-'}</td>
+                        <td className="px-4 py-3">
+                          <span className={`px-2 py-1 text-xs font-semibold rounded ${getStatusColor(status)}`}>{labels[status]}</span>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+
+        {activeTab === 'archive' && (
+          <div className="bg-white p-6 rounded-lg shadow">
+            <h3 className="text-xl font-bold mb-4">Archived Weeks</h3>
+            {archivedWeeks.length === 0 ? (
+              <div className="text-center py-12">
+                <Archive size={48} className="mx-auto mb-3 text-gray-400" />
+                <p className="text-gray-500">No archived weeks</p>
+              </div>
+            ) : (
+              <div className="space-y-4">
+                {archivedWeeks.map((week, idx) => (
+                  <div key={idx} className="border rounded-lg p-4">
+                    <h4 className="font-semibold">Week {week.weekNumber}</h4>
+                    <p className="text-sm text-gray-600">{week.startDate} to {week.endDate}</p>
+                    <p className="text-sm mt-2">{week.clients.filter(c => c.step2Complete).length} of {week.clients.length} completed</p>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+
+      {showAddEmployee && (
+        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
+          <div className="bg-white rounded-lg p-6 max-w-md w-full">
+            <div className="flex justify-between items-center mb-4">
+              <h3 className="text-xl font-bold">Add Employee</h3>
+              <button onClick={() => setShowAddEmployee(false)}><X size={24} /></button>
+            </div>
+            <div className="space-y-3">
+              <input type="text" placeholder="Employee ID" value={newEmployee.id} onChange={(e) => setNewEmployee({...newEmployee, id: e.target.value})} className="w-full border rounded px-3 py-2" />
+              <input type="text" placeholder="Full Name" value={newEmployee.fullName} onChange={(e) => setNewEmployee({...newEmployee, fullName: e.target.value})} className="w-full border rounded px-3 py-2" />
+              <select value={newEmployee.type} onChange={(e) => setNewEmployee({...newEmployee, type: e.target.value})} className="w-full border rounded px-3 py-2">
+                <option>SIA</option>
+                <option>Steward</option>
+                <option>Subcontractor</option>
+              </select>
+              <input type="text" placeholder="SIA Number" value={newEmployee.siaNumber} onChange={(e) => setNewEmployee({...newEmployee, siaNumber: e.target.value})} className="w-full border rounded px-3 py-2" />
+              <input type="date" value={newEmployee.expiryDate} onChange={(e) => setNewEmployee({...newEmployee, expiryDate: e.target.value})} className="w-full border rounded px-3 py-2" />
+              <button onClick={addEmployee} className="w-full bg-blue-600 text-white px-4 py-2 rounded hover:bg-blue-700">Add</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {(showAddClient || showEditClient) && (
+        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
+          <div className="bg-white rounded-lg p-6 max-w-2xl w-full max-h-[90vh] overflow-y-auto">
+            <div className="flex justify-between items-center mb-4">
+              <h3 className="text-xl font-bold">{showEditClient ? 'Edit Site' : 'Add Site'}</h3>
+              <button onClick={() => { setShowAddClient(false); setShowEditClient(false); setEditingClient(null); }}><X size={24} /></button>
+            </div>
+            <div className="space-y-3">
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-sm font-medium mb-1">Client Name *</label>
+                  <input type="text" placeholder="e.g. NHS" value={showEditClient ? editingClient?.clientName : newClient.clientName} onChange={(e) => showEditClient ? setEditingClient({...editingClient, clientName: e.target.value}) : setNewClient({...newClient, clientName: e.target.value})} className="w-full border rounded px-3 py-2" />
+                </div>
+                <div>
+                  <label className="block text-sm font-medium mb-1">Site Name *</label>
+                  <input type="text" placeholder="e.g. NCH" value={showEditClient ? editingClient?.siteName : newClient.siteName} onChange={(e) => showEditClient ? setEditingClient({...editingClient, siteName: e.target.value}) : setNewClient({...newClient, siteName: e.target.value})} className="w-full border rounded px-3 py-2" />
+                </div>
+              </div>
+              <input type="text" placeholder="Address" value={showEditClient ? editingClient?.address : newClient.address} onChange={(e) => showEditClient ? setEditingClient({...editingClient, address: e.target.value}) : setNewClient({...newClient, address: e.target.value})} className="w-full border rounded px-3 py-2" />
+              <div className="grid grid-cols-2 gap-3">
+                <select value={showEditClient ? editingClient?.type : newClient.type} onChange={(e) => showEditClient ? setEditingClient({...editingClient, type: e.target.value}) : setNewClient({...newClient, type: e.target.value})} className="w-full border rounded px-3 py-2">
+                  <option value="guard">Guarding</option>
+                  <option value="event">Event</option>
+                </select>
+                <input type="text" placeholder="Contact" value={showEditClient ? editingClient?.contact : newClient.contact} onChange={(e) => showEditClient ? setEditingClient({...editingClient, contact: e.target.value}) : setNewClient({...newClient, contact: e.target.value})} className="w-full border rounded px-3 py-2" />
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <input type="text" placeholder="Mobile" value={showEditClient ? editingClient?.mobile : newClient.mobile} onChange={(e) => showEditClient ? setEditingClient({...editingClient, mobile: e.target.value}) : setNewClient({...newClient, mobile: e.target.value})} className="w-full border rounded px-3 py-2" />
+                <input type="email" placeholder="Email" value={showEditClient ? editingClient?.email : newClient.email} onChange={(e) => showEditClient ? setEditingClient({...editingClient, email: e.target.value}) : setNewClient({...newClient, email: e.target.value})} className="w-full border rounded px-3 py-2" />
+              </div>
+              <textarea placeholder="Uniform" rows="2" value={showEditClient ? editingClient?.uniform : newClient.uniform} onChange={(e) => showEditClient ? setEditingClient({...editingClient, uniform: e.target.value}) : setNewClient({...newClient, uniform: e.target.value})} className="w-full border rounded px-3 py-2" />
+              <textarea placeholder="Other" rows="2" value={showEditClient ? editingClient?.other : newClient.other} onChange={(e) => showEditClient ? setEditingClient({...editingClient, other: e.target.value}) : setNewClient({...newClient, other: e.target.value})} className="w-full border rounded px-3 py-2" />
+              <div className="border-t pt-3">
+                <h4 className="font-semibold mb-2">Rates (£/hour)</h4>
+                <div className="grid grid-cols-2 gap-3">
+                  <input type="number" step="0.01" placeholder="Supervisor" value={showEditClient ? editingClient?.rates.supervisor : newClient.rates.supervisor} onChange={(e) => showEditClient ? setEditingClient({...editingClient, rates: {...editingClient.rates, supervisor: parseFloat(e.target.value) || 0}}) : setNewClient({...newClient, rates: {...newClient.rates, supervisor: parseFloat(e.target.value) || 0}})} className="w-full border rounded px-3 py-2" />
+                  <input type="number" step="0.01" placeholder="Response" value={showEditClient ? editingClient?.rates.response : newClient.rates.response} onChange={(e) => showEditClient ? setEditingClient({...editingClient, rates: {...editingClient.rates, response: parseFloat(e.target.value) || 0}}) : setNewClient({...newClient, rates: {...newClient.rates, response: parseFloat(e.target.value) || 0}})} className="w-full border rounded px-3 py-2" />
+                  <input type="number" step="0.01" placeholder="SIA" value={showEditClient ? editingClient?.rates.sia : newClient.rates.sia} onChange={(e) => showEditClient ? setEditingClient({...editingClient, rates: {...editingClient.rates, sia: parseFloat(e.target.value) || 0}}) : setNewClient({...newClient, rates: {...newClient.rates, sia: parseFloat(e.target.value) || 0}})} className="w-full border rounded px-3 py-2" />
+                  <input type="number" step="0.01" placeholder="Steward" value={showEditClient ? editingClient?.rates.steward : newClient.rates.steward} onChange={(e) => showEditClient ? setEditingClient({...editingClient, rates: {...editingClient.rates, steward: parseFloat(e.target.value) || 0}}) : setNewClient({...newClient, rates: {...newClient.rates, steward: parseFloat(e.target.value) || 0}})} className="w-full border rounded px-3 py-2" />
+                </div>
+              </div>
+              <button onClick={showEditClient ? updateClientInfo : addClient} className="w-full bg-blue-600 text-white px-4 py-2 rounded hover:bg-blue-700 mt-4">{showEditClient ? 'Update' : 'Add'} Site</button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
